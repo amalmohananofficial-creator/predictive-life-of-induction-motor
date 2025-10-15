@@ -1,0 +1,130 @@
+#include <LiquidCrystal.h>
+
+// LCD pins
+LiquidCrystal lcd(7, 8, 9, 10, 11, 12);
+
+// Sensor pins
+#define ACS_R A0
+#define ACS_Y A1
+#define ACS_B A2
+#define VOLT_R A3
+#define VOLT_Y A4
+#define VOLT_B A5
+#define TEMP_PIN A6
+#define VIB_SENSOR 5
+
+// Relay & LED pins
+#define RELAY_R 53
+#define RELAY_Y 51
+#define RELAY_B 49
+#define LED_FAULT 6
+
+// Limits
+float tempLimit = 100.0;       // Temperature limit in °C
+float ACS_sensitivity = 0.066; // 66 mV/A for ACS712
+
+void setup() {
+  Serial.begin(9600);
+  lcd.begin(16, 2);
+
+  pinMode(RELAY_R, OUTPUT);
+  pinMode(RELAY_Y, OUTPUT);
+  pinMode(RELAY_B, OUTPUT);
+  pinMode(LED_FAULT, OUTPUT);
+  pinMode(VIB_SENSOR, INPUT_PULLUP);
+
+  digitalWrite(RELAY_R, HIGH);
+  digitalWrite(RELAY_Y, HIGH);
+  digitalWrite(RELAY_B, HIGH);
+  digitalWrite(LED_FAULT, LOW);
+}
+
+// --- Sensor Readings ---
+float readVoltage(int pin) {
+  return (analogRead(pin) * 5.0 / 1023.0) * 100.0; // scale 0-5V → 0-500V
+}
+
+float readCurrent(int pin) {
+  float voltage = (analogRead(pin) * 5.0 / 1023.0) - 2.5;
+  float current = voltage / ACS_sensitivity;
+  return (current < 0) ? -current : current;
+}
+
+float readTemperature() {
+  float voltage = analogRead(TEMP_PIN) * 5.0 / 1023.0;
+  return (voltage - 0.5) * 100.0; // MCP9700
+}
+
+void loop() {
+  // Read all sensors
+  float Vr = readVoltage(VOLT_R);
+  float Vy = readVoltage(VOLT_Y);
+  float Vb = readVoltage(VOLT_B);
+  float Ir = readCurrent(ACS_R);
+  float Iy = readCurrent(ACS_Y);
+  float Ib = readCurrent(ACS_B);
+  float temp = readTemperature();
+  int vib = digitalRead(VIB_SENSOR);
+
+  // --- Fault detection ---
+  bool fault = false;
+  String faultMsg = "";
+
+  if (Vr <= 0.1) { fault = true; faultMsg += "R "; }
+  if (Vy <= 0.1) { fault = true; faultMsg += "Y "; }
+  if (Vb <= 0.1) { fault = true; faultMsg += "B "; }
+  if (fault) faultMsg = "Phase Fail: " + faultMsg;
+
+  if (temp > tempLimit) {
+    fault = true;
+    faultMsg = "Over Heat";
+  }
+
+  if (vib == LOW) {
+    fault = true;
+    faultMsg = "Vibration";
+  }
+
+  // --- Relay & LED control ---
+  if (fault) {
+    digitalWrite(RELAY_R, LOW);
+    digitalWrite(RELAY_Y, LOW);
+    digitalWrite(RELAY_B, LOW);
+    digitalWrite(LED_FAULT, HIGH);
+  } else {
+    digitalWrite(RELAY_R, HIGH);
+    digitalWrite(RELAY_Y, HIGH);
+    digitalWrite(RELAY_B, HIGH);
+    digitalWrite(LED_FAULT, LOW);
+  }
+
+  // --- LCD Display ---
+  lcd.setCursor(0,0);
+  lcd.print("Vr"); lcd.print(Vr,0); lcd.print(" Vy"); lcd.print(Vy,0); lcd.print("Vb"); lcd.print(Vb,0);
+
+  lcd.setCursor(0,1);
+  lcd.print("Ir"); lcd.print(Ir,1); lcd.print(" Iy"); lcd.print(Iy,1); lcd.print(" Ib"); lcd.print(Ib,1);
+
+  delay(500);
+
+  lcd.clear();
+  lcd.setCursor(0,0);
+  lcd.print("T:"); lcd.print(temp,0); lcd.print("C Vib:"); lcd.print(vib);
+  lcd.setCursor(0,1);
+  lcd.print("Fault:");
+  if(faultMsg.length() > 16) lcd.print(faultMsg.substring(0,16));
+  else lcd.print(faultMsg);
+
+  delay(500);
+
+  // --- Serial Debug ---
+  Serial.print("Vr="); Serial.print(Vr);
+  Serial.print(" Vy="); Serial.print(Vy);
+  Serial.print(" Vb="); Serial.print(Vb);
+  Serial.print(" | Ir="); Serial.print(Ir);
+  Serial.print(" Iy="); Serial.print(Iy);
+  Serial.print(" Ib="); Serial.print(Ib);
+  Serial.print(" | T="); Serial.print(temp);
+  Serial.print(" | Vib="); Serial.print(vib);
+  Serial.print(" | Fault="); Serial.println(faultMsg);
+}
